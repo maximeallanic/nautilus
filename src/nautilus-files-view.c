@@ -78,6 +78,7 @@
 #include "nautilus-view-item.h"
 #include "nautilus-view-model.h"
 #include "nautilus-window-slot.h"
+#include "nautilus-fade-through.h"
 
 /* Minimum starting update interval */
 #define UPDATE_INTERVAL_MIN 100
@@ -172,6 +173,11 @@ struct _NautilusFilesView
 
     guint transition_timeout_id;
     gboolean begin_loading_delayed;
+
+    /* Fade through when another folder replaces the listing: armed by load_directory(), played when the new
+     * files are about to replace the old ones. */
+    NautilusFadeThrough *fade_through;
+    gboolean fade_through_armed;
 
     guint display_pending_source_id;
     guint changes_timeout_id;
@@ -281,6 +287,9 @@ typedef struct
 static void     display_selection_info_idle_callback (gpointer data);
 static void     load_directory (NautilusFilesView *view,
                                 NautilusDirectory *directory);
+static void     load_directory_fading (NautilusFilesView *view,
+                                       NautilusDirectory *directory,
+                                       gboolean           fade_through);
 static void on_clipboard_owner_changed (GdkClipboard *clipboard,
                                         gpointer      user_data);
 static void     nautilus_files_view_update_actions_state (NautilusFilesView *self);
@@ -3239,6 +3248,18 @@ connect_inner_view (NautilusFilesView *self)
 }
 
 static void
+nautilus_files_view_snapshot (GtkWidget   *widget,
+                              GtkSnapshot *snapshot)
+{
+    NautilusFilesView *self = NAUTILUS_FILES_VIEW (widget);
+
+    if (!nautilus_fade_through_snapshot (self->fade_through, snapshot))
+    {
+        GTK_WIDGET_CLASS (nautilus_files_view_parent_class)->snapshot (widget, snapshot);
+    }
+}
+
+static void
 nautilus_files_view_dispose (GObject *object)
 {
     NautilusFilesView *self;
@@ -3283,6 +3304,7 @@ nautilus_files_view_dispose (GObject *object)
     remove_update_status_idle_callback (self);
 
     g_clear_handle_id (&self->transition_timeout_id, g_source_remove);
+    g_clear_pointer (&self->fade_through, nautilus_fade_through_free);
 
     if (self->display_selection_idle_id != 0)
     {
@@ -8469,6 +8491,8 @@ static void
 transition_emit_delayed_signals (NautilusFilesView *self)
 {
     self->transition_timeout_id = 0;
+    /* Blanked after the delay: the new files are not here, there is nothing to fade to. */
+    self->fade_through_armed = FALSE;
 
     g_signal_emit (self, signals[CLEAR], 0);
 
@@ -8484,6 +8508,13 @@ transition_emit_delayed_signals_if_pending (NautilusFilesView *self)
     if (self->transition_timeout_id != 0)
     {
         g_clear_handle_id (&self->transition_timeout_id, g_source_remove);
+
+        /* The new files are here before the old listing was blanked: the swap is a transition, not a flash. */
+        if (self->fade_through_armed && self->list_base != NULL)
+        {
+            nautilus_fade_through_start (self->fade_through, GTK_WIDGET (self->list_base));
+        }
+        self->fade_through_armed = FALSE;
         transition_emit_delayed_signals (self);
     }
 }
@@ -8500,6 +8531,22 @@ transition_emit_delayed_signals_if_pending (NautilusFilesView *self)
 static void
 load_directory (NautilusFilesView *self,
                 NautilusDirectory *directory)
+{
+    /* A folder replaces another one (not a search, not a reload): its listing fades through. Searches arm it
+     * themselves, from nautilus_files_view_set_search_query(). */
+    load_directory_fading (self, directory,
+                           self->directory != NULL &&
+                           self->directory != directory &&
+                           !NAUTILUS_IS_SEARCH_DIRECTORY (self->directory) &&
+                           !NAUTILUS_IS_SEARCH_DIRECTORY (directory));
+}
+
+/* @fade_through: the first files of the new listing replace the old ones with a fade through (when they arrive
+ * before the delay that blanks the old listing). */
+static void
+load_directory_fading (NautilusFilesView *self,
+                       NautilusDirectory *directory,
+                       gboolean           fade_through)
 {
     NautilusAttributes attributes;
 
@@ -8529,6 +8576,8 @@ load_directory (NautilusFilesView *self,
         nautilus_files_view_remove_subdirectory (self,
                                                  self->subdirectory_list->data);
     }
+
+    self->fade_through_armed = fade_through;
 
     g_set_object (&self->directory, directory);
 
@@ -9048,7 +9097,10 @@ nautilus_files_view_set_search_query (NautilusFilesView *self,
              * Reuse the search directory and reload it.
              */
             nautilus_search_directory_set_query (NAUTILUS_SEARCH_DIRECTORY (self->directory), query);
-            load_directory (self, self->directory);
+            /* The query changed (the text is committed: GtkText keeps the preedit of an input method out of the
+             * buffer, so a composition in progress never gets here): the results replace the old ones. A reload of
+             * the same search (a file changed) does not come through here and does not fade. */
+            load_directory_fading (self, self->directory, TRUE);
         }
         else
         {
@@ -9073,7 +9125,8 @@ nautilus_files_view_set_search_query (NautilusFilesView *self,
                 g_set_object (&self->location_before_search, queried_location);
             }
 
-            load_directory (self, directory);
+            /* The first results of a search replace the folder listing. */
+            load_directory_fading (self, directory, TRUE);
 
             g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_SEARCHING]);
 
@@ -9190,6 +9243,7 @@ nautilus_files_view_class_init (NautilusFilesViewClass *klass)
     oclass->set_property = nautilus_files_view_set_property;
 
     widget_class->grab_focus = nautilus_files_view_grab_focus;
+    widget_class->snapshot = nautilus_files_view_snapshot;
 
     /**
      * NautilusFilesView:loading:
@@ -9470,6 +9524,8 @@ nautilus_files_view_init (NautilusFilesView *self)
     GtkShortcut *shortcut;
     gchar *templates_uri;
     GdkClipboard *clipboard;
+
+    self->fade_through = nautilus_fade_through_new (GTK_WIDGET (self));
 
     /* Own a reference to keep the status page alive even if reparented while
      * switching view modes. */

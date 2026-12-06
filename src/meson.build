@@ -123,6 +123,8 @@ libnautilus_sources = [
   'nautilus-filename-utilities.h',
   'nautilus-filename-validator.c',
   'nautilus-filename-validator.h',
+  'nautilus-fade-through.c',
+  'nautilus-fade-through.h',
   'nautilus-files-view-dnd.c',
   'nautilus-files-view-dnd.h',
   'nautilus-files-view.c',
