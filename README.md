@@ -1,3 +1,18 @@
+# Local patches for nautilus (branch of the M3E desktop)
+
+This branch is **not upstream**. It is the upstream tag `51.0.1` plus, as one commit per patch, the patches that the
+[M3E desktop](https://github.com/maximeallanic/m3e-gnome) applies to the Debian package of nautilus. They are published so that
+anyone can read, reuse or rebase them. Each commit message says what the patch does; the last paragraph names the patch file.
+
+What the branch carries (1 patch on `51.0.1`): the listing fades through when another folder replaces it, with the motion springs of the
+M3E theme. It is a design choice (the animation language is the theme's, not GNOME's), so it is not sent upstream as is.
+
+The patches were written with an AI assistant (Claude) and reviewed and tested by the maintainer of this fork on one machine
+(Debian, GNOME 51). They are provided as is, under the licence of the project. Patches that fix a bug independent of the
+theme are sent upstream as merge requests; this branch keeps them too so that the set stays buildable as a whole.
+
+---
+
 # nautilus
 [![Pipeline status](https://gitlab.gnome.org/GNOME/nautilus/badges/main/pipeline.svg)](https://gitlab.gnome.org/GNOME/nautilus/commits/main)
 [![coverage report](https://gitlab.gnome.org/GNOME/nautilus/badges/main/coverage.svg)](https://gitlab.gnome.org/GNOME/nautilus/commits/main) 
